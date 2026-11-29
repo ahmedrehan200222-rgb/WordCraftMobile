@@ -759,6 +759,7 @@ class MainActivity : Activity() {
         m.menu.add(0, 11, 1, "آخر الملفات")
         m.menu.add(0, 3, 2, "حفظ")
         m.menu.add(0, 4, 3, "حفظ باسم…")
+        m.menu.add(0, 12, 3, "طباعة…")
         m.menu.add(0, 5, 4, "تصدير PDF")
         m.menu.add(0, 6, 5, "إعداد الصفحة")
         m.menu.add(0, 7, 6, "تكبير النص")
@@ -770,6 +771,7 @@ class MainActivity : Activity() {
                 1 -> confirmDiscard("إنشاء مستند جديد") { newDoc() }
                 2 -> confirmDiscard("فتح ملف آخر") { openPicker() }
                 11 -> showRecent()
+                12 -> printDoc()
                 3 -> save()
                 4 -> saveAs()
                 5 -> exportPdf()
@@ -881,8 +883,12 @@ class MainActivity : Activity() {
     }
 
     private fun openFromIntent(i: Intent?): Boolean {
-        if (i?.action != Intent.ACTION_VIEW) return false
-        val u = i.data ?: return false
+        if (i == null) return false
+        val u: Uri = when (i.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> i.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return false
         loadFromUri(u)
         return true
     }
@@ -981,10 +987,48 @@ class MainActivity : Activity() {
             } catch (t: Throwable) {
                 runOnUiThread {
                     busy = false
-                    Ui.toast(this, "تعذر الحفظ: ${t.message ?: t.javaClass.simpleName}")
+                    Ui.toast(this, "تعذر الحفظ في الملف الأصلي، اختر مكانًا للحفظ")
+                    if (!silent) saveAs()
                 }
             }
         }.start()
+    }
+
+    private fun printDoc() {
+        val model = try { PageRenderer.build(editor.text, page) } catch (t: Throwable) {
+            Ui.toast(this, "تعذرت الطباعة: ${t.message ?: ""}")
+            return
+        }
+        val bos = ByteArrayOutputStream()
+        try { PageRenderer.exportPdf(model, bos) } catch (t: Throwable) {
+            Ui.toast(this, "تعذرت الطباعة: ${t.message ?: ""}")
+            return
+        }
+        val bytes = bos.toByteArray()
+        val name = docName.removeSuffix(".docx")
+        val pm = getSystemService(PRINT_SERVICE) as android.print.PrintManager
+        pm.print(name, object : android.print.PrintDocumentAdapter() {
+            override fun onLayout(old: android.print.PrintAttributes?, attrs: android.print.PrintAttributes?, cancel: android.os.CancellationSignal?, cb: LayoutResultCallback, extras: Bundle?) {
+                if (cancel?.isCanceled == true) {
+                    cb.onLayoutCancelled()
+                    return
+                }
+                cb.onLayoutFinished(
+                    android.print.PrintDocumentInfo.Builder("$name.pdf")
+                        .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(model.pages.size)
+                        .build(), true)
+            }
+
+            override fun onWrite(pages: Array<out android.print.PageRange>?, dest: android.os.ParcelFileDescriptor, cancel: android.os.CancellationSignal?, cb: WriteResultCallback) {
+                try {
+                    java.io.FileOutputStream(dest.fileDescriptor).use { it.write(bytes) }
+                    cb.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                } catch (t: Throwable) {
+                    cb.onWriteFailed(t.message)
+                }
+            }
+        }, null)
     }
 
     private fun exportPdf() {
