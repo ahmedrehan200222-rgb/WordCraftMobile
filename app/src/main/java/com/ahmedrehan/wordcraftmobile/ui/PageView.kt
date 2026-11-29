@@ -84,6 +84,21 @@ class PageView(context: Context) : View(context) {
             PageRenderer.drawPage(c, m, i)
             c.restore()
         }
+        // which page is in the middle of the screen
+        var cur = 0
+        for (i in m.pages.indices) if (pageTop(i) + m.unitH * k / 2f < height / 2f + m.unitH * k / 2f) cur = i
+        val label = "${cur + 1} / ${m.pages.size}"
+        val tw = badgeText.measureText(label)
+        val bx = width / 2f
+        val by = height - 22f * density
+        c.drawRoundRect(bx - tw / 2f - 12f * density, by - 18f * density, bx + tw / 2f + 12f * density, by + 8f * density, 14f * density, 14f * density, badgeBg)
+        c.drawText(label, bx - tw / 2f, by, badgeText)
+    }
+
+    private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC202124.toInt() }
+    private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        textSize = 13f * density
     }
 
     override fun computeScroll() {

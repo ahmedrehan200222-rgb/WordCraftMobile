@@ -71,7 +71,7 @@ object Ui {
         t.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6))
         t.background = selector(c)
         t.isClickable = true
-        t.setOnClickListener { onClick() }
+        t.setOnClickListener { it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); onClick() }
         return t
     }
 

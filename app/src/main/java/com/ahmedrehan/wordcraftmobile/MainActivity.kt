@@ -158,13 +158,13 @@ class MainActivity : Activity() {
         top.setBackgroundColor(Ui.BAR)
         top.setPadding(dp(4), dp(2), dp(4), dp(2))
         lateinit var menu: TextView
-        menu = Ui.tool(this, "القائمة") { showMenu(menu) }
+        menu = Ui.tool(this, "☰") { showMenu(menu) }
         titleView = Ui.text(this, docName, 15f, true)
         titleView.maxLines = 1
         titleView.ellipsize = android.text.TextUtils.TruncateAt.END
         titleView.setPadding(dp(8), 0, dp(8), 0)
-        undoBtn = Ui.tool(this, "تراجع") { undo() }
-        redoBtn = Ui.tool(this, "إعادة") { redo() }
+        undoBtn = Ui.tool(this, "↶") { undo() }
+        redoBtn = Ui.tool(this, "↷") { redo() }
         viewBtn = Ui.tool(this, "صفحات") { if (pagesMode) showMobile() else showPages() }
         viewBtn.setTextColor(Ui.ACCENT)
         top.addView(menu)
@@ -195,6 +195,29 @@ class MainActivity : Activity() {
             }
         }
         editor.addTextChangedListener(watcher)
+        editor.customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
+            override fun onCreateActionMode(m: android.view.ActionMode, menu: android.view.Menu): Boolean {
+                menu.add(0, 101, 0, "B").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(0, 102, 1, "I").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(0, 103, 2, "U").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+                menu.add(0, 104, 3, "حجم +").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                menu.add(0, 105, 4, "حجم −").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                return true
+            }
+            override fun onPrepareActionMode(m: android.view.ActionMode, menu: android.view.Menu) = false
+            override fun onActionItemClicked(m: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+                when (item.itemId) {
+                    101 -> toggle({ it.bold }, { Attr.Bold(it) })
+                    102 -> toggle({ it.italic }, { Attr.Italic(it) })
+                    103 -> toggle({ it.underline }, { Attr.Underline(it) })
+                    104 -> stepSize(1f)
+                    105 -> stepSize(-1f)
+                    else -> return false
+                }
+                return true
+            }
+            override fun onDestroyActionMode(m: android.view.ActionMode) {}
+        }
         pageView = PageView(this)
         pageView.visibility = View.GONE
         pageView.onTapText = { off ->
@@ -425,15 +448,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private val autoSave = Runnable { if (dirty && uri != null && !busy) writeTo(uri!!, true) }
+
     private fun markDirty() {
         if (!dirty) {
             dirty = true
             updateTitle()
         }
+        if (uri != null && ::editor.isInitialized) {
+            editor.removeCallbacks(autoSave)
+            editor.postDelayed(autoSave, 4000)
+        }
     }
 
     private fun updateTitle() {
-        titleView.text = (if (dirty) "● " else "") + docName
+        titleView.text = (if (dirty) "● " else if (uri != null) "✓ " else "") + docName
     }
 
     // ---- selection, toolbar state --------------------------------------------------------------------------------
@@ -727,6 +756,7 @@ class MainActivity : Activity() {
         val m = PopupMenu(this, anchor)
         m.menu.add(0, 1, 0, "مستند جديد")
         m.menu.add(0, 2, 1, "فتح ملف…")
+        m.menu.add(0, 11, 1, "آخر الملفات")
         m.menu.add(0, 3, 2, "حفظ")
         m.menu.add(0, 4, 3, "حفظ باسم…")
         m.menu.add(0, 5, 4, "تصدير PDF")
@@ -739,6 +769,7 @@ class MainActivity : Activity() {
             when (it.itemId) {
                 1 -> confirmDiscard("إنشاء مستند جديد") { newDoc() }
                 2 -> confirmDiscard("فتح ملف آخر") { openPicker() }
+                11 -> showRecent()
                 3 -> save()
                 4 -> saveAs()
                 5 -> exportPdf()
@@ -756,6 +787,31 @@ class MainActivity : Activity() {
             true
         }
         m.show()
+    }
+
+    private fun recents(): List<Pair<String, String>> {
+        val arr = try { org.json.JSONArray(prefs.getString("recent", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        return (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.getString("u") to o.getString("n") } }
+    }
+
+    private fun addRecent(u: Uri, name: String) {
+        val list = recents().filter { it.first != u.toString() }.toMutableList()
+        list.add(0, u.toString() to name)
+        val arr = org.json.JSONArray()
+        for ((a, b) in list.take(8)) arr.put(org.json.JSONObject().put("u", a).put("n", b))
+        prefs.edit().putString("recent", arr.toString()).apply()
+    }
+
+    private fun showRecent() {
+        val list = recents()
+        if (list.isEmpty()) {
+            Ui.toast(this, "لا توجد ملفات حديثة")
+            return
+        }
+        AlertDialog.Builder(this).setTitle("آخر الملفات")
+            .setItems(list.map { it.second }.toTypedArray()) { _, i ->
+                confirmDiscard("فتح ملف") { loadFromUri(Uri.parse(list[i].first)) }
+            }.show()
     }
 
     private fun toggleDefaultDirection() {
@@ -868,6 +924,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     busy = false
                     applyDoc(d, u, name, false)
+                    addRecent(u, name)
                 }
             } catch (t: Throwable) {
                 runOnUiThread {
@@ -895,7 +952,7 @@ class MainActivity : Activity() {
         startActivityForResult(i, REQ_SAVE_AS)
     }
 
-    private fun writeTo(u: Uri) {
+    private fun writeTo(u: Uri, silent: Boolean = false) {
         if (busy) return
         busy = true
         val d = buildDoc()
@@ -918,7 +975,8 @@ class MainActivity : Activity() {
                     updateTitle()
                     File(filesDir, "draft.docx").delete()
                     prefs.edit().putBoolean("draft_dirty", false).apply()
-                    Ui.toast(this, "تم الحفظ")
+                    addRecent(u, docName)
+                    if (!silent) Ui.toast(this, "تم الحفظ")
                 }
             } catch (t: Throwable) {
                 runOnUiThread {
@@ -1014,7 +1072,10 @@ class MainActivity : Activity() {
                 }
                 loadFromUri(u)
             }
-            REQ_SAVE_AS -> writeTo(u)
+            REQ_SAVE_AS -> {
+                try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) {}
+                writeTo(u)
+            }
             REQ_PDF -> writePdf(u)
             REQ_IMAGE -> {
                 try {
